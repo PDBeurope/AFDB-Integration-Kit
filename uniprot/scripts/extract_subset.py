@@ -29,7 +29,7 @@ OX_PREFIX = "OX"
 SQ_PREFIX = "SQ"
 KW_PREFIX = "KW"
 
-RE_DE_FIELD = re.compile(r"(Full|Short)=([^;]+)")
+RE_DE_FIELD_START = re.compile(r"(Full|Short)=")
 RE_TAXID = re.compile(r"NCBI_TaxID=(\d+)")
 RE_SQ_LEN = re.compile(r"(\d+)\s+AA;")
 RE_ISOFORM_ID = re.compile(r"IsoId=([^;]+)")
@@ -161,8 +161,35 @@ def extract_accessions(lines: Sequence[str]) -> List[str]:
 
 def strip_annotations(value: str) -> str:
     cleaned = value.strip()
-    cleaned = re.split(r"\s*[\{\[]", cleaned, 1)[0].strip()
+    # Strip ONLY UniProt curly-brace evidence tags {ECO:...}, preserving square brackets [...]
+    # that are part of legitimate protein names (e.g. Acyl-[acyl-carrier-protein]...).
+    cleaned = re.split(r"\s*\{", cleaned, maxsplit=1)[0].strip()
     return cleaned.rstrip(";").strip()
+
+
+def _iter_de_fields(content: str):
+    """Yield (kind, raw_value) for Full=/Short= without splitting on semicolons inside () or []."""
+    pos = 0
+    n = len(content)
+    while pos < n:
+        m = RE_DE_FIELD_START.search(content, pos)
+        if not m:
+            break
+        kind = m.group(1)
+        start = m.end()
+        depth = 0
+        i = start
+        while i < n:
+            ch = content[i]
+            if ch in "([":
+                depth += 1
+            elif ch in ")]" and depth > 0:
+                depth -= 1
+            elif ch == ";" and depth == 0:
+                break
+            i += 1
+        yield kind, content[start:i]
+        pos = i + 1
 
 
 @dataclass(frozen=True)
@@ -355,9 +382,7 @@ def parse_de_sections(lines: Sequence[str]) -> tuple[List[str], List[str]]:
             if other_match:
                 current_section = None
                 content = other_match.group(1).strip()
-        for match in RE_DE_FIELD.finditer(content):
-            kind = match.group(1)
-            raw_val = match.group(2)
+        for kind, raw_val in _iter_de_fields(content):
             value = strip_annotations(raw_val)
             if not value:
                 continue

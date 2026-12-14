@@ -28,7 +28,17 @@ _MASK_QMARK = np.uint8(2)
 _MISSING_TOKENS = frozenset((".", "?"))
 
 
-def _build_bcif_column(raw_strings, binary_cif_column: type[Any]):
+_FORCE_STRING_COLUMNS = frozenset((
+    "seq_db_sequence_checksum", "pdbx_db_accession", "db_accession", "db_code",
+    "gene_name", "pdbx_description", "entry_id", "journal_id_CSD",
+    "pdbx_seq_one_letter_code", "pdbx_seq_one_letter_code_can",
+    "organism_scientific", "db_isoform", "seq_db_isoform", "title", "name",
+    "details", "description", "pdbx_strand_id", "label_asym_id", "auth_asym_id",
+    "label_comp_id", "auth_comp_id", "label_atom_id", "auth_atom_id", "type_symbol",
+))
+
+
+def _build_bcif_column(raw_strings, binary_cif_column: type[Any], col_name: str = ""):
     """Build a BinaryCIFColumn with proper mask and type detection.
 
     Detects missing value tokens ('.' and '?'), builds a BinaryCIF mask,
@@ -46,6 +56,15 @@ def _build_bcif_column(raw_strings, binary_cif_column: type[Any]):
     has_missing = bool(np.any(mask != _MASK_PRESENT))
     present_idx = [i for i, v in enumerate(values) if v not in _MISSING_TOKENS]
 
+    import math
+    if col_name in _FORCE_STRING_COLUMNS:
+        data = np.array(values, dtype="U")
+        return binary_cif_column(data, mask if has_missing else None)
+
+    if any((len(values[i]) > 1 and values[i].startswith("0") and values[i][1].isdigit()) for i in present_idx):
+        data = np.array(values, dtype="U")
+        return binary_cif_column(data, mask if has_missing else None)
+
     # Try int32
     try:
         data = np.zeros(len(values), dtype=np.int32)
@@ -59,7 +78,10 @@ def _build_bcif_column(raw_strings, binary_cif_column: type[Any]):
     try:
         data = np.zeros(len(values), dtype=np.float64)
         for i in present_idx:
-            data[i] = float(values[i])
+            val = float(values[i])
+            if not math.isfinite(val) or (len(values[i]) >= 12 and ("e" in values[i].lower() or values[i].isdigit())):
+                raise ValueError("non-finite or checksum-like token")
+            data[i] = val
         return binary_cif_column(data, mask if has_missing else None)
     except (ValueError, OverflowError):
         pass
@@ -193,7 +215,7 @@ def _run_biotite_cif2bcif(
                     col = cif_cat[col_name]
                     # Get raw strings so we can detect '.' and '?' for masks
                     raw = col.as_array(str)
-                    columns[col_name] = _build_bcif_column(raw, BinaryCIFColumn)
+                    columns[col_name] = _build_bcif_column(raw, BinaryCIFColumn, col_name=col_name)
                 bcif_cat = BinaryCIFCategory(columns)
                 bcif_block[cat_name] = bcif_cat
             bcif[block_name] = bcif_block
