@@ -1,3 +1,5 @@
+import pytest
+
 from uniprot.scripts.extract_subset import (
     build_entry_payload,
     parse_de_sections,
@@ -230,3 +232,33 @@ def test_parse_de_sections_multiple_fields_on_one_line() -> None:
     assert full_names == ["Alpha", "Der p 1", "CD4", "Insulin glargine", "Sample biotech name"]
     assert short_names == ["A", "AL"]
 
+
+
+# One synthetic name per special character seen in UniProt descriptions.
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Synthetic protein alpha, beta subunit",
+        "Synthetic kinase/phosphatase",
+        "Synthetic protein (fragment of test domain)",
+        "Synthetic 5'-nucleotidase",
+        "Synthetic [test]-ligase",
+        "Synthetic protein (test site; second site)",
+        "Synthetic protein: test domain",
+        "Synthetic Na(+)/H(+) exchanger",
+        "Synthetic N-test-transferase",
+        "Synthetic antigen (A*0101TEST)",
+        "Synthetic <test> protein",
+        "Synthetic TST@ protein",
+        "Synthetic hydrolasewith=TestDB:TST0001",
+        "Synthetic modules 1 & 2",
+        "Synthetic autolysin (1e-10,50%,60%,100-200)",
+        "Similar to tr|TEST01|TEST01_SYNTH synthetic protein",
+    ],
+)
+def test_parse_de_sections_keeps_special_characters(name: str) -> None:
+    lines = [
+        f"DE   SubName: Full={name} {{ECO:0000313|EMBL:TEST0001.1}};",
+        f"DE            Short={name};",
+    ]
+    assert parse_de_sections(lines) == ([name], [name])

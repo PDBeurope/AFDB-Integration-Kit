@@ -172,6 +172,52 @@ def test_biotite_backend_writes_bcif_gz(sample_cif: Path, tmp_path: Path) -> Non
         assert handle.read()
 
 
+# Synthetic values only: checksum-shaped strings that look like numbers.
+CHECKSUM_CIF = """data_synthetic
+loop_
+_ma_target_ref_db_details.target_entity_id
+_ma_target_ref_db_details.seq_db_sequence_checksum
+_ma_target_ref_db_details.custom_code
+_ma_target_ref_db_details.score
+1 287127807418E299 0012 87.53
+2 1234567890123E45 0034 1.23456789e-05
+3 1234567890123456 0056 .
+4 0012345678901234 0078 99.10
+"""
+
+
+@pytest.mark.skipif(
+    not convert._biotite_version_ok(),
+    reason="Biotite is not installed in this test environment",
+)
+def test_biotite_backend_keeps_checksum_like_values_as_strings(
+    tmp_path: Path,
+) -> None:
+    from biotite.structure.io.pdbx import BinaryCIFFile
+
+    source = tmp_path / "checksums.cif"
+    source.write_text(CHECKSUM_CIF)
+    output = tmp_path / "checksums.bcif"
+
+    assert convert.run_cif2bcif(source, output, backend="biotite") is True
+
+    category = BinaryCIFFile.read(str(output))["synthetic"]["ma_target_ref_db_details"]
+    checksum = category["seq_db_sequence_checksum"].as_array()
+    assert checksum.dtype.kind == "U"
+    assert checksum.tolist() == [
+        "287127807418E299",
+        "1234567890123E45",
+        "1234567890123456",
+        "0012345678901234",
+    ]
+    code = category["custom_code"].as_array()
+    assert code.dtype.kind == "U"
+    assert code.tolist() == ["0012", "0034", "0056", "0078"]
+    score = category["score"]
+    assert score.as_array().dtype.kind == "f"
+    assert score.as_array(str).tolist() == ["87.53", "1.23456789e-05", ".", "99.1"]
+
+
 def test_reserve_temp_output_path_is_unique(tmp_path: Path) -> None:
     first = convert._reserve_temp_output_path(str(tmp_path), Path("same.bcif"), ".tmp")
     second = convert._reserve_temp_output_path(str(tmp_path), Path("same.bcif"), ".tmp")
