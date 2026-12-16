@@ -1,6 +1,6 @@
 {
-  "providerId": "EXAMPLE",
-  "providerName": "AFDB Integration Kit Example",
+  "providerId": "DUCK",
+  "providerName": "Rubber Duck Structural Biology Consortium",
   "providerUrl": "https://github.com/PDBeurope/AFDB-Integration-Kit",
   "license": "CC-BY-4.0",
   "copyrights": [

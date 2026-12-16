@@ -40,7 +40,7 @@
     "allVersions": [
       1
     ],
-    "providerId": "EXAMPLE",
+    "providerId": "DUCK",
     "entityType": "protein",
     "isAMdata": false,
     "complexComposition": "Q46806_2",
@@ -105,7 +105,7 @@
     "allVersions": [
       1
     ],
-    "providerId": "EXAMPLE",
+    "providerId": "DUCK",
     "entityType": "protein",
     "isAMdata": false,
     "complexComposition": "Q46806_2",
@@ -164,7 +164,7 @@
     "allVersions": [
       1
     ],
-    "providerId": "EXAMPLE",
+    "providerId": "DUCK",
     "entityType": "protein",
     "isAMdata": false,
     "complexComposition": "A0ABS2QMZ4_1,A0ABS2QMF5_1",
@@ -223,7 +223,7 @@
     "allVersions": [
       1
     ],
-    "providerId": "EXAMPLE",
+    "providerId": "DUCK",
     "entityType": "protein",
     "isAMdata": false,
     "complexComposition": "A0ABS2QMZ4_1,A0ABS2QMF5_1",

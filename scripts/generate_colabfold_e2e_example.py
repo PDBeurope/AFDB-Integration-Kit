@@ -115,12 +115,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--provider-id",
-        default="EXAMPLE",
+        default="DUCK",
         help="Provider ID recorded in the generated example config.",
     )
     parser.add_argument(
         "--provider-name",
-        default="AFDB Integration Kit Example",
+        default="Rubber Duck Structural Biology Consortium",
         help="Provider name recorded in the generated example config.",
     )
     parser.add_argument(

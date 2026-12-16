@@ -2,7 +2,7 @@
   {
     "modelEntityId": "AF-0000000300000001",
     "latestVersion": 1,
-    "providerId": "EXAMPLE",
+    "providerId": "DUCK",
     "isComplex": false,
     "isUniProt": true,
     "uniprotAccession": [
@@ -31,7 +31,7 @@
   {
     "modelEntityId": "AF-0000000300000002",
     "latestVersion": 1,
-    "providerId": "EXAMPLE",
+    "providerId": "DUCK",
     "isComplex": false,
     "isUniProt": true,
     "uniprotAccession": [
@@ -60,7 +60,7 @@
   {
     "modelEntityId": "AF-0000000300000003",
     "latestVersion": 1,
-    "providerId": "EXAMPLE",
+    "providerId": "DUCK",
     "isComplex": false,
     "isUniProt": true,
     "uniprotAccession": [
