@@ -188,7 +188,15 @@ def strip_annotations(value: str) -> str:
 
 
 def iter_de_fields(content: str) -> Iterable[tuple[str, str]]:
-    """Yield DE name fields without splitting on semicolons inside (), [] or {}."""
+    """Yield (kind, raw value) for each name field on one DE line.
+
+    A ";" ends a field only when it sits outside an {ECO:...} evidence tag and
+    is followed by the end of the line or by the next field (e.g. "Short=").
+    Semicolons inside names, as in "nitrite reductase (cytochrome; ammonia-
+    forming)" or "Galactoside O-acetyltransferase 3; maltose O-acetyltransferase
+    3", are kept, and an unbalanced "(" or "[" in the source cannot swallow the
+    fields after it.
+    """
 
     position = 0
     while True:
@@ -197,26 +205,18 @@ def iter_de_fields(content: str) -> Iterable[tuple[str, str]]:
             break
         kind = match.group(1)
         start = match.end()
-        paren_depth = 0
-        square_depth = 0
         brace_depth = 0
         end = start
         while end < len(content):
             char = content[end]
-            if char == "(":
-                paren_depth += 1
-            elif char == ")" and paren_depth:
-                paren_depth -= 1
-            elif char == "[":
-                square_depth += 1
-            elif char == "]" and square_depth:
-                square_depth -= 1
-            elif char == "{":
+            if char == "{":
                 brace_depth += 1
             elif char == "}" and brace_depth:
                 brace_depth -= 1
-            elif char == ";" and paren_depth == 0 and square_depth == 0 and brace_depth == 0:
-                break
+            elif char == ";" and brace_depth == 0:
+                rest = content[end + 1:].lstrip()
+                if not rest or RE_DE_FIELD_START.match(rest):
+                    break
             end += 1
         yield kind, content[start:end]
         position = end + 1

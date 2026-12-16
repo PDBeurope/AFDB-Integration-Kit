@@ -262,3 +262,20 @@ def test_parse_de_sections_keeps_special_characters(name: str) -> None:
         f"DE            Short={name};",
     ]
     assert parse_de_sections(lines) == ([name], [name])
+
+
+def test_parse_de_sections_keeps_top_level_semicolon_inside_name() -> None:
+    lines = [
+        "DE   SubName: Full=Synthetic transferase 3; second synthetic transferase 3 {ECO:0000313|EMBL:TEST0002.1};",
+    ]
+    assert parse_de_sections(lines) == (
+        ["Synthetic transferase 3; second synthetic transferase 3"],
+        [],
+    )
+
+
+def test_parse_de_sections_unbalanced_bracket_does_not_swallow_next_field() -> None:
+    lines = [
+        "DE   RecName: Full=Synthetic enzyme [Testgenus {ECO:0000313|EMBL:TEST0003.1}; Short=SE;",
+    ]
+    assert parse_de_sections(lines) == (["Synthetic enzyme [Testgenus"], ["SE"])
