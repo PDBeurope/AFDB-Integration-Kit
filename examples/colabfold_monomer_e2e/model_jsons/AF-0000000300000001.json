@@ -1,7 +1,7 @@
 {
   "modelEntityId": "AF-0000000300000001",
   "latestVersion": 1,
-  "providerId": "EXAMPLE",
+  "providerId": "DUCK",
   "isComplex": false,
   "isUniProt": true,
   "uniprotAccession": [

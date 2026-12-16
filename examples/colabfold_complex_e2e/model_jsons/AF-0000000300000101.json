@@ -1,7 +1,7 @@
 {
   "modelEntityId": "AF-0000000300000101",
   "latestVersion": 1,
-  "providerId": "EXAMPLE",
+  "providerId": "DUCK",
   "isComplex": true,
   "isUniProt": true,
   "complexName": "Complex of Cytochrome P450/Large subunit ribosomal protein L3",
