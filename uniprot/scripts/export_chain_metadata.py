@@ -354,9 +354,6 @@ def derive_description(entry: Dict[str, Any]) -> Optional[str]:
     short_names = as_string_list(entry.get("protein_short_names"))
     if short_names:
         return short_names[0]
-    entry_name = entry.get("entry_name")
-    if isinstance(entry_name, str) and entry_name:
-        return entry_name
     return None
 
 
@@ -518,7 +515,11 @@ def build_component_payload(
     isoform_override = resolve_consistent_value(rows, "is_isoform", "is_isoform", accession)
     is_isoform = bool(isoform_override) if isoform_override is not None else False
 
-    uniprot_description = derive_description(entry) or accession
+    uniprot_id = entry.get("entry_name") or accession
+    uniprot_description = derive_description(entry)
+    if uniprot_description == uniprot_id:
+        # Guardrail: never use the UniProt ID as the description when DE names are absent.
+        uniprot_description = None
     gene, gene_synonyms = derive_gene(entry)
 
     sequence_version_date = ensure_iso_date(entry.get("sequence_version_date"))
@@ -529,7 +530,6 @@ def build_component_payload(
         except (TypeError, ValueError):
             raise ValueError(f"Invalid taxId value {tax_id!r} for accession {accession}.") from None
 
-    uniprot_id = entry.get("entry_name") or accession
     organism_common_names = as_string_list(entry.get("organism_common_names"))
     organism_synonyms = as_string_list(entry.get("organism_synonyms"))
 
@@ -649,7 +649,7 @@ def build_record(
 
     complex_name = model_meta.complex_name if model_meta else None
     if not complex_name and is_complex and assembly_type == "Homo":
-        base_desc = components[0].uniprot_description if components else model_entity_id
+        base_desc = (components[0].uniprot_description or components[0].accession) if components else model_entity_id
         prefix = "Homomer" if not oligomeric_state else oligomeric_state.capitalize()
         if oligomeric_state and oligomeric_state.lower().endswith("mer"):
             prefix = f"Homo{oligomeric_state.lower()}"

@@ -29,7 +29,7 @@ OX_PREFIX = "OX"
 SQ_PREFIX = "SQ"
 KW_PREFIX = "KW"
 
-RE_DE_FIELD = re.compile(r"(Full|Short)=([^;]+)")
+RE_DE_FIELD_START = re.compile(r"(Full|Short|Allergen|Biotech|CD_antigen|INN)=")
 RE_TAXID = re.compile(r"NCBI_TaxID=(\d+)")
 RE_SQ_LEN = re.compile(r"(\d+)\s+AA;")
 RE_ISOFORM_ID = re.compile(r"IsoId=([^;]+)")
@@ -40,6 +40,23 @@ RE_CC_FIELD = re.compile(r"([A-Za-z]+)=([^;]*);")
 def stable_shard_for_accession(accession: str, shard_count: int) -> int:
     digest = hashlib.md5(accession.encode("utf-8")).digest()
     return int.from_bytes(digest[:8], "big") % shard_count
+
+
+def shard_key_for_target(accession: str) -> str:
+    """
+    Return the key used to route target accessions to shard files.
+
+    UniProt shard files are written by primary accession (canonical). Isoform
+    accessions use a suffix like `-2`, so they must be routed by their
+    canonical accession to land in the same shard as the parent record.
+    """
+    if "-" in accession:
+        return accession.split("-", 1)[0]
+    return accession
+
+
+def stable_shard_for_target(accession: str, shard_count: int) -> int:
+    return stable_shard_for_accession(shard_key_for_target(accession), shard_count)
 
 
 def parse_args() -> argparse.Namespace:
@@ -160,9 +177,49 @@ def extract_accessions(lines: Sequence[str]) -> List[str]:
 
 
 def strip_annotations(value: str) -> str:
-    cleaned = value.strip()
-    cleaned = re.split(r"\s*[\{\[]", cleaned, 1)[0].strip()
+    """Remove trailing {ECO:...} evidence tags; keep () and [] that belong to the name."""
+    cleaned = value.strip().rstrip(";").strip()
+    while True:
+        updated = re.sub(r"\s*\{[^{}]*\}\s*$", "", cleaned).strip()
+        if updated == cleaned:
+            break
+        cleaned = updated
     return cleaned.rstrip(";").strip()
+
+
+def iter_de_fields(content: str) -> Iterable[tuple[str, str]]:
+    """Yield DE name fields without splitting on semicolons inside (), [] or {}."""
+
+    position = 0
+    while True:
+        match = RE_DE_FIELD_START.search(content, position)
+        if not match:
+            break
+        kind = match.group(1)
+        start = match.end()
+        paren_depth = 0
+        square_depth = 0
+        brace_depth = 0
+        end = start
+        while end < len(content):
+            char = content[end]
+            if char == "(":
+                paren_depth += 1
+            elif char == ")" and paren_depth:
+                paren_depth -= 1
+            elif char == "[":
+                square_depth += 1
+            elif char == "]" and square_depth:
+                square_depth -= 1
+            elif char == "{":
+                brace_depth += 1
+            elif char == "}" and brace_depth:
+                brace_depth -= 1
+            elif char == ";" and paren_depth == 0 and square_depth == 0 and brace_depth == 0:
+                break
+            end += 1
+        yield kind, content[start:end]
+        position = end + 1
 
 
 @dataclass(frozen=True)
@@ -335,18 +392,37 @@ def apply_var_seq_edits(sequence: str, edits: List[tuple[int, int, str]]) -> str
 
 
 def parse_de_sections(lines: Sequence[str]) -> tuple[List[str], List[str]]:
-    full_names: List[str] = []
-    short_names: List[str] = []
+    """Return (full_names, short_names) from DE lines, most authoritative first.
+
+    Order: RecName, SubName, AltName, other name types, then names from
+    Contains:/Includes: blocks (chains and domains of the entry). Every name
+    field (Full, Short, Allergen, Biotech, CD_antigen, INN) is captured; only
+    Short goes to short_names. Brackets, braces and semicolons inside a name
+    are kept; trailing {ECO:...} evidence tags are removed.
+    """
+    sections = ("RecName", "SubName", "AltName", None)
+    full: Dict[tuple[bool, Optional[str]], List[str]] = {}
+    short: Dict[tuple[bool, Optional[str]], List[str]] = {}
     current_section: Optional[str] = None
-    recname_captured_full = False
+    nested = False
+
+    def unique(values: Sequence[str]) -> List[str]:
+        return list(dict.fromkeys(values))
+
     for line in lines:
         if not line.startswith(DE_PREFIX):
             continue
-        content = line[5:].rstrip()
+        content = line[5:].strip()
         if not content:
             continue
-        content = content.lstrip()
-        section_match = re.match(r"(RecName|AltName)\s*:\s*(.*)", content)
+        if re.match(r"(Contains|Includes)\s*:", content):
+            nested = True
+            current_section = None
+            continue
+        if re.match(r"Flags\s*:", content):
+            current_section = None
+            continue
+        section_match = re.match(r"(RecName|SubName|AltName)\s*:\s*(.*)", content)
         if section_match:
             current_section = section_match.group(1)
             content = section_match.group(2).strip()
@@ -355,76 +431,83 @@ def parse_de_sections(lines: Sequence[str]) -> tuple[List[str], List[str]]:
             if other_match:
                 current_section = None
                 content = other_match.group(1).strip()
-        for match in RE_DE_FIELD.finditer(content):
-            kind = match.group(1)
-            raw_val = match.group(2)
+        for kind, raw_val in iter_de_fields(content):
             value = strip_annotations(raw_val)
             if not value:
                 continue
-            if current_section == "RecName":
-                if kind == "Full":
-                    if not recname_captured_full:
-                        recname_captured_full = True
-                    full_names.append(value)
-                elif kind == "Short":
-                    short_names.append(value)
-            elif current_section == "AltName":
-                if kind == "Full":
-                    full_names.append(value)
-                elif kind == "Short":
-                    short_names.append(value)
+            bucket = short if kind == "Short" else full
+            bucket.setdefault((nested, current_section), []).append(value)
+
+    order = [(is_nested, section) for is_nested in (False, True) for section in sections]
+    full_names = unique([name for key in order for name in full.get(key, [])])
+    short_names = unique([name for key in order for name in short.get(key, [])])
     return full_names, short_names
 
 
-def parse_organism(raw: str) -> tuple[Optional[str], List[str], List[str]]:
-    """Parse OS lines into scientific name, common names, and synonyms."""
+# OS line: "Scientific name (Common name) (Synonym)." The scientific name keeps
+# strain/isolate qualifiers, e.g. "Escherichia coli (strain K12)".
+OS_STRAIN_QUALIFIERS = (
+    "strain", "strains", "isolate", "isolates", "subsp.", "var.", "serotype", "serovar",
+    "biovar", "pathovar", "pv.", "cultivar", "cv.", "ecotype", "clone", "subtype", "genotype",
+)
+# Abbreviations whose dot belongs to the name; UniProt does not add a second dot as the
+# OS terminator ("Streptomyces sp.").
+OS_DOTTED_ABBREVIATIONS = {
+    "sp", "spp", "subsp", "var", "cf", "aff", "str", "pv", "cv", "bv", "sv", "f", "gen",
+    "nov", "sect", "ser", "subg", "nr",
+}
 
-    value = raw.strip()
+
+def _trailing_group_spans(text: str) -> List[tuple[int, int]]:
+    """Spans of the balanced (...) groups at the end of text, left to right."""
+    spans: List[tuple[int, int]] = []
+    end = len(text.rstrip())
+    while end and text[end - 1] == ")":
+        depth = 0
+        start: Optional[int] = None
+        for i in range(end - 1, -1, -1):
+            if text[i] == ")":
+                depth += 1
+            elif text[i] == "(":
+                depth -= 1
+                if depth == 0:
+                    start = i
+                    break
+        if start is None:
+            break
+        spans.insert(0, (start, end))
+        end = len(text[:start].rstrip())
+    return spans
+
+
+def _is_strain_group(group: str) -> bool:
+    lowered = group.lower()
+    return any(lowered == q or lowered.startswith(q + " ") for q in OS_STRAIN_QUALIFIERS)
+
+
+def parse_organism(raw: str) -> tuple[Optional[str], List[str], List[str]]:
+    """Parse OS lines into scientific name, common names, and synonyms.
+
+    A single trailing group cannot be told apart as common name or synonym from
+    the OS line alone; it is returned as the common name.
+    """
+
+    value = " ".join(raw.split())
+    if value.endswith("."):
+        last_word = value[:-1].rsplit(" ", 1)[-1].lower()
+        if last_word not in OS_DOTTED_ABBREVIATIONS:
+            value = value[:-1]
     if not value:
         return None, [], []
-    value = value.rstrip(".")
-    paren_values = [match.strip().rstrip(".") for match in re.findall(r"\(([^)]+)\)", value)]
-    main = value.split("(", 1)[0].strip() if "(" in value else value.strip()
-    if paren_values:
-        common_names = [paren_values[0]] if paren_values[0] else []
-        synonyms = [name for name in paren_values[1:] if name]
-    else:
-        common_names = []
-        synonyms = []
-    return main or None, common_names, synonyms
-
-
-class ParquetBufferWriter:
-    def __init__(self, path: Path, schema: pa.Schema, batch_size: int) -> None:
-        self.path = path
-        self.schema = schema
-        self.batch_size = batch_size
-        self.buffer: List[Dict[str, object]] = []
-        self.writer: Optional[pq.ParquetWriter] = None
-
-    def append(self, row: Dict[str, object]) -> None:
-        self.buffer.append(row)
-        if len(self.buffer) >= self.batch_size:
-            self.flush()
-
-    def flush(self) -> None:
-        if not self.buffer:
-            return
-        table = pa.Table.from_pylist(self.buffer, schema=self.schema)
-        if self.writer is None:
-            self.writer = pq.ParquetWriter(
-                self.path, self.schema, compression="zstd"
-            )
-        self.writer.write_table(table)
-        self.buffer.clear()
-
-    def close(self) -> None:
-        self.flush()
-        if self.writer is not None:
-            self.writer.close()
-        else:
-            empty_table = pa.Table.from_pylist([], schema=self.schema)
-            pq.write_table(empty_table, self.path, compression="zstd")
+    spans = _trailing_group_spans(value)
+    scientific_end = spans[0][0] if spans else len(value)
+    index = 0
+    while index < len(spans) and _is_strain_group(value[spans[index][0] + 1 : spans[index][1] - 1].strip()):
+        scientific_end = spans[index][1]
+        index += 1
+    names = [value[start + 1 : end - 1].strip() for start, end in spans[index:]]
+    names = [name for name in names if name]
+    return value[:scientific_end].strip() or None, names[:1], names[1:]
 
 
 def build_entry_payload(
@@ -719,7 +802,7 @@ def main() -> int:
             logging.error("--shard-index must be less than --shard-count.")
             return 1
         targets = {
-            ac for ac in targets if stable_shard_for_accession(ac, args.shard_count) == args.shard_index
+            ac for ac in targets if stable_shard_for_target(ac, args.shard_count) == args.shard_index
         }
         logging.info(
             "Filtered targets to shard %d of %d (%d of %d accessions).",
